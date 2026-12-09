@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mantenimiento Predictivo · Control de Flota Industrial (TFM UNIR)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f3d6e'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='800' font-size='22'%3EPdM%3C/text%3E%3C/svg%3E" />
+  <meta name="description" content="Cuadro de mando industrial de mantenimiento predictivo: estado de flota (100 máquinas), diagnóstico de causas, simulador de intervención en taller, planificación de turno y API REST." />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            navy: {
+              DEFAULT: '#0f3d6e',
+              dark: '#0a294a',
+              light: '#1d63b8'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ===================== BARRA SUPERIOR ===================== -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-lg bg-[#0f3d6e] text-white flex items-center justify-center font-extrabold text-sm tracking-tight shadow-sm">
+          PdM
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-tight">
+            Mantenimiento Predictivo · Control de Flota Industrial
+          </h1>
+          <p class="text-xs text-slate-500">
+            Vigilancia horaria de 100 máquinas · Anticipación de averías a 48 horas · Prototipo TFM ESIT–UNIR
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5 text-xs">
+        <div id="header-health-pill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+          <span class="w-2 h-2 rounded-full bg-emerald-600"></span>
+          <span>Sistema operativo</span>
+        </div>
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-medium">
+          <span class="text-slate-500">Fecha turno:</span>
+          <strong id="header-timestamp" class="font-mono-num text-slate-900">—</strong>
+        </div>
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-900 border border-blue-200 font-medium">
+          <span class="text-blue-700">Sensibilidad:</span>
+          <strong id="header-mode-label">Equilibrado</strong>
+        </div>
+        <a href="/docs" target="_blank" rel="noopener" class="btn-secondary !py-1 !px-2.5 !text-xs">
+          API /docs ↗
+        </a>
+      </div>
+    </div>
+
+    <!-- Navegación de las 4 vistas -->
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 pb-3">
+      <nav class="nav-tabs" role="tablist" aria-label="Vistas del cuadro de mando">
+        <button id="tab-vista-1" class="nav-tab active" data-view="vista-1" role="tab" aria-selected="true">
+          <span class="tab-num">1</span>
+          <span>Estado de Flota (Semáforo)</span>
+        </button>
+        <button id="tab-vista-2" class="nav-tab" data-view="vista-2" role="tab" aria-selected="false">
+          <span class="tab-num">2</span>
+          <span>Diagnóstico de Máquina y Simulador</span>
+        </button>
+        <button id="tab-vista-3" class="nav-tab" data-view="vista-3" role="tab" aria-selected="false">
+          <span class="tab-num">3</span>
+          <span>Planificación de Turno y Ahorro</span>
+        </button>
+        <button id="tab-vista-4" class="nav-tab" data-view="vista-4" role="tab" aria-selected="false">
+          <span class="tab-num">4</span>
+          <span>Integración API y Rendimiento</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- ===================== CONTENIDO PRINCIPAL ===================== -->
+  <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+    <!-- ================================================================
+         VISTA 1 — ESTADO DE FLOTA (SEMÁFORO)
+         ================================================================ -->
+    <section id="vista-1" class="view-section active space-y-5" aria-labelledby="tab-vista-1">
+
+      <!-- Barra de controles de fecha y sensibilidad de alertas -->
+      <div class="panel p-4 sm:p-5 space-y-3.5">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+          <!-- Selector de fechas con mayor actividad -->
+          <div class="lg:col-span-4">
+            <label for="featured-ts-select" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              Turnos con mayor carga de alertas (histórico test 2015)
+            </label>
+            <select id="featured-ts-select" class="form-control w-full font-medium">
+              <option value="2015-11-26 18:00:00">26/11/2015 18:00 — 8 en rojo, 2 en ámbar</option>
+            </select>
+          </div>
+
+          <!-- Selector libre fecha + hora -->
+          <div class="lg:col-span-4">
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              Consultar otra fecha y hora (18/10 – 30/12/2015)
+            </label>
+            <div class="flex items-center gap-2">
+              <input id="custom-date-input" type="date" min="2015-10-18" max="2015-12-30" value="2015-11-26" class="form-control flex-1 font-mono-num" />
+              <select id="custom-hour-select" class="form-control w-24 font-mono-num" aria-label="Hora"></select>
+              <button id="apply-custom-ts-btn" type="button" class="btn-primary whitespace-nowrap">
+                Consultar
+              </button>
+            </div>
+          </div>
+
+          <!-- Nivel de sensibilidad en lenguaje de planta -->
+          <div class="lg:col-span-4">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              Nivel de sensibilidad de alertas
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" class="preset-btn active text-left !py-2 !px-3" data-threshold="0.989" data-mode="Equilibrado">
+                <span class="block font-bold">Equilibrado (Recomendado)</span>
+                <span class="block text-[10px] opacity-80 font-normal">Mínimas falsas alarmas</span>
+              </button>
+              <button type="button" class="preset-btn text-left !py-2 !px-3" data-threshold="0.945" data-mode="Máxima seguridad">
+                <span class="block font-bold">Máxima seguridad</span>
+                <span class="block text-[10px] opacity-80 font-normal">Avisa antes en líneas críticas</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Ajuste técnico / Validación TFM (cerrado por defecto) -->
+        <details class="tech-details">
+          <summary>Ajuste avanzado y validación técnica del umbral (Apartado 4.4 del TFM)</summary>
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-center text-xs">
+            <div class="md:col-span-5 text-slate-600">
+              Por debajo, el modo <strong>Equilibrado</strong> aplica el umbral económico calibrado <span class="font-mono-num font-bold text-slate-800">τ* = 0,989</span> (relación 20:1) y <strong>Máxima seguridad</strong> aplica <span class="font-mono-num font-bold text-slate-800">τ = 0,945</span> (50:1 / 100:1). También puede compararse frente al corte estándar sin calibrar (<span class="font-mono-num">0,500</span>).
+            </div>
+            <div class="md:col-span-3 flex flex-wrap gap-1.5">
+              <button type="button" class="preset-btn" data-threshold="0.500" data-mode="Sin calibrar (0,50)">
+                Referencia sin calibrar (0,500)
+              </button>
+            </div>
+            <div class="md:col-span-4">
+              <div class="flex items-center justify-between mb-1">
+                <label for="threshold-slider" class="font-semibold text-slate-700">Umbral manual exacto (τ):</label>
+                <span id="threshold-display" class="font-mono-num font-bold text-[#0f3d6e]">0.989</span>
+              </div>
+              <input id="threshold-slider" type="range" min="0.100" max="0.999" step="0.001" value="0.989" class="w-full" />
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Tarjetas KPI de Flota -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="kpi-card border-l-4 border-l-red-600">
+          <div class="kpi-label">Intervención Urgente (Rojo)</div>
+          <div id="kpi-red-count" class="kpi-value text-red-700 font-mono-num">—</div>
+          <div id="kpi-red-meta" class="kpi-meta">Planificar actuación antes de 48 h</div>
+        </div>
+        <div class="kpi-card border-l-4 border-l-amber-500">
+          <div class="kpi-label">En Vigilancia (Ámbar)</div>
+          <div id="kpi-amber-count" class="kpi-value text-amber-700 font-mono-num">—</div>
+          <div class="kpi-meta">Seguir evolución en el próximo turno</div>
+        </div>
+        <div class="kpi-card border-l-4 border-l-emerald-600">
+          <div class="kpi-label">Operación Normal (Verde)</div>
+          <div id="kpi-green-count" class="kpi-value text-emerald-700 font-mono-num">—</div>
+          <div class="kpi-meta">Sin riesgo inminente de avería</div>
+        </div>
+        <div class="kpi-card border-l-4 border-l-[#0f3d6e]">
+          <div class="kpi-label">Tiempo de Análisis</div>
+          <div id="kpi-latency" class="kpi-value text-[#0f3d6e] font-mono-num">—</div>
+          <div class="kpi-meta">Evaluación completa de las 100 máquinas</div>
+        </div>
+      </div>
+
+      <!-- Mapa Semafórico 10x10 -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Mapa Semafórico de Planta (Máquinas M01 a M100)</h2>
+            <p class="panel-subtitle">Haz clic en cualquier máquina para ver qué componente revisarle, por qué salta el aviso y simular la intervención.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="status-badge status-ROJO">ROJO · Intervenir</span>
+            <span class="status-badge status-AMBAR">ÁMBAR · Vigilar</span>
+            <span class="status-badge status-VERDE">VERDE · Normal</span>
+          </div>
+        </div>
+        <div class="p-4">
+          <div id="fleet-grid" class="fleet-grid" aria-label="Mapa semafórico de las 100 máquinas"></div>
+        </div>
+      </div>
+
+      <!-- Tabla Filtrable de Alertas y Flota -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Listado Priorizado de Equipos</h2>
+            <p class="panel-subtitle">Ordenado de mayor a menor riesgo de avería en las próximas 48 horas.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold" id="fleet-filter-group">
+              <button type="button" class="fleet-filter-btn px-2.5 py-1 rounded-md bg-white text-[#0f3d6e] shadow-sm" data-filter="ALERTS">Solo alertas</button>
+              <button type="button" class="fleet-filter-btn px-2.5 py-1 rounded-md text-slate-600" data-filter="ROJO">Rojo</button>
+              <button type="button" class="fleet-filter-btn px-2.5 py-1 rounded-md text-slate-600" data-filter="AMBAR">Ámbar</button>
+              <button type="button" class="fleet-filter-btn px-2.5 py-1 rounded-md text-slate-600" data-filter="ALL">Todas (100)</button>
+            </div>
+            <input id="fleet-search-input" type="search" placeholder="Buscar máquina, modelo o comp..." class="form-control !py-1 !text-xs w-52" />
+          </div>
+        </div>
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Máquina</th>
+                <th>Modelo / Edad</th>
+                <th>Riesgo 48 h</th>
+                <th>Estado</th>
+                <th>Componente a Revisar</th>
+                <th>Última Lectura Sensores</th>
+                <th>Validación Histórica (TFM)</th>
+                <th class="text-right">Acción</th>
+              </tr>
+            </thead>
+            <tbody id="fleet-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         VISTA 2 — DIAGNÓSTICO DE MÁQUINA Y SIMULADOR
+         ================================================================ -->
+    <section id="vista-2" class="view-section space-y-5" aria-labelledby="tab-vista-2">
+
+      <!-- Cabecera de selección de máquina y ficha rápida -->
+      <div class="panel p-4 sm:p-5">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+          <div class="lg:col-span-4">
+            <label for="machine-select" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              Máquina seleccionada (ordenada por nivel de riesgo)
+            </label>
+            <select id="machine-select" class="form-control w-full font-semibold"></select>
+          </div>
+
+          <div class="lg:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+              <div class="text-[11px] font-semibold uppercase text-slate-500">Riesgo de Avería (48 h)</div>
+              <div class="flex items-center gap-2 mt-1">
+                <span id="m-detail-prob" class="font-mono-num text-lg font-extrabold text-slate-900">—</span>
+                <span id="m-detail-status" class="status-badge status-VERDE">—</span>
+              </div>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+              <div class="text-[11px] font-semibold uppercase text-slate-500">Componente a Revisar</div>
+              <div id="m-detail-comp" class="font-mono-num text-lg font-extrabold text-[#0f3d6e] mt-1">—</div>
+              <div id="m-detail-model-age" class="text-[11px] text-slate-500">—</div>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+              <div class="text-[11px] font-semibold uppercase text-slate-500">Avisos Recientes (24 h)</div>
+              <div id="m-detail-errors-summary" class="text-sm font-bold text-slate-800 mt-1.5">—</div>
+              <div id="m-detail-actual" class="text-[11px] text-slate-500">—</div>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+              <div class="text-[11px] font-semibold uppercase text-slate-500">Tiempo de Diagnóstico</div>
+              <div id="m-detail-latencies" class="font-mono-num text-sm font-bold text-slate-800 mt-1.5">—</div>
+              <div class="text-[11px] text-slate-500">Cálculo + explicación</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fila 1: Componente probable + Motivos de la alerta -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="panel lg:col-span-5 flex flex-col">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">¿Qué componente tiene más riesgo de fallar?</h2>
+              <p class="panel-subtitle">Probabilidad estimada entre comp1–comp4 y horas de uso desde el último cambio.</p>
+            </div>
+          </div>
+          <div class="p-4 flex-1 flex flex-col justify-between gap-4">
+            <div id="chart-components" class="w-full h-[250px]"></div>
+            <div>
+              <div class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Horas acumuladas desde el último cambio</div>
+              <div id="maint-hours-grid" class="grid grid-cols-4 gap-2"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel lg:col-span-7 flex flex-col">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">¿Por qué salta esta alerta? (Motivos principales)</h2>
+              <p class="panel-subtitle">Factores de la máquina que más empujan el riesgo al alza (rojo) o ayudan a contenerlo (azul).</p>
+            </div>
+            <span id="shap-meta-badge" class="font-mono-num text-[11px] px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 font-semibold">—</span>
+          </div>
+          <div class="p-4 flex-1 space-y-2">
+            <div id="chart-shap" class="w-full h-[330px]"></div>
+            <p class="text-[11px] text-slate-500 m-0">
+              Explicación calculada automáticamente para esta máquina concreta mediante <strong>SHAP TreeExplainer</strong> (pase el cursor sobre cada barra para ver el valor actual medido en planta).
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fila 2: Simulador de intervención en taller -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Simulador de Intervención en Taller («¿Qué pasa si...?»)</h2>
+            <p class="panel-subtitle">Comprueba qué actuación mínima devuelve el equipo a estado normal (Verde) antes de abrir la orden de trabajo.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="cf-apply-auto-btn" type="button" class="btn-primary">
+              Aplicar actuación mínima recomendada
+            </button>
+            <button id="cf-reset-btn" type="button" class="btn-secondary">
+              Restablecer
+            </button>
+          </div>
+        </div>
+
+        <div class="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-6 space-y-4">
+            <div>
+              <div class="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                1. Sustitución de componentes (reinicia horas de desgaste a 0 h)
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="cf-comp-checks">
+                <label class="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer hover:border-[#0f3d6e] text-xs font-semibold">
+                  <input type="checkbox" value="comp1" class="cf-comp-cb rounded text-[#0f3d6e]" />
+                  <span>comp1 <span id="cf-h-comp1" class="block text-[10px] font-normal text-slate-500 font-mono-num"></span></span>
+                </label>
+                <label class="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer hover:border-[#0f3d6e] text-xs font-semibold">
+                  <input type="checkbox" value="comp2" class="cf-comp-cb rounded text-[#0f3d6e]" />
+                  <span>comp2 <span id="cf-h-comp2" class="block text-[10px] font-normal text-slate-500 font-mono-num"></span></span>
+                </label>
+                <label class="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer hover:border-[#0f3d6e] text-xs font-semibold">
+                  <input type="checkbox" value="comp3" class="cf-comp-cb rounded text-[#0f3d6e]" />
+                  <span>comp3 <span id="cf-h-comp3" class="block text-[10px] font-normal text-slate-500 font-mono-num"></span></span>
+                </label>
+                <label class="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer hover:border-[#0f3d6e] text-xs font-semibold">
+                  <input type="checkbox" value="comp4" class="cf-comp-cb rounded text-[#0f3d6e]" />
+                  <span>comp4 <span id="cf-h-comp4" class="block text-[10px] font-normal text-slate-500 font-mono-num"></span></span>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label class="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer hover:border-[#0f3d6e] text-xs font-semibold">
+                <input id="cf-clear-errors" type="checkbox" class="rounded text-[#0f3d6e]" />
+                <span>2. Revisar y resolver avisos recientes de las últimas 24 h <span id="cf-errors-badge" class="font-mono-num text-slate-500 font-normal"></span></span>
+              </label>
+            </div>
+
+            <details class="tech-details">
+              <summary>3. Ajuste fino de sensores de proceso (opcional)</summary>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="p-2.5 rounded-lg border border-slate-200 bg-white">
+                  <div class="flex justify-between text-xs font-semibold mb-1">
+                    <span>Vibración (mm/s)</span>
+                    <span id="cf-val-vibration" class="font-mono-num text-[#0f3d6e]">0.0</span>
+                  </div>
+                  <input id="cf-slider-vibration" type="range" min="-20" max="10" step="0.5" value="0" class="w-full cf-sensor-slider" data-sensor="vibration" />
+                </div>
+                <div class="p-2.5 rounded-lg border border-slate-200 bg-white">
+                  <div class="flex justify-between text-xs font-semibold mb-1">
+                    <span>Presión (psi)</span>
+                    <span id="cf-val-pressure" class="font-mono-num text-[#0f3d6e]">0.0</span>
+                  </div>
+                  <input id="cf-slider-pressure" type="range" min="-30" max="20" step="1" value="0" class="w-full cf-sensor-slider" data-sensor="pressure" />
+                </div>
+                <div class="p-2.5 rounded-lg border border-slate-200 bg-white">
+                  <div class="flex justify-between text-xs font-semibold mb-1">
+                    <span>Voltaje (V)</span>
+                    <span id="cf-val-volt" class="font-mono-num text-[#0f3d6e]">0.0</span>
+                  </div>
+                  <input id="cf-slider-volt" type="range" min="-30" max="20" step="1" value="0" class="w-full cf-sensor-slider" data-sensor="volt" />
+                </div>
+                <div class="p-2.5 rounded-lg border border-slate-200 bg-white">
+                  <div class="flex justify-between text-xs font-semibold mb-1">
+                    <span>Rotación (RPM)</span>
+                    <span id="cf-val-rotate" class="font-mono-num text-[#0f3d6e]">0.0</span>
+                  </div>
+                  <input id="cf-slider-rotate" type="range" min="-100" max="100" step="5" value="0" class="w-full cf-sensor-slider" data-sensor="rotate" />
+                </div>
+              </div>
+            </details>
+
+            <div class="pt-1">
+              <button id="cf-simulate-btn" type="button" class="btn-secondary w-full sm:w-auto">
+                Recalcular simulación
+              </button>
+            </div>
+          </div>
+
+          <!-- Resultado Antes vs Después -->
+          <div class="lg:col-span-6 flex flex-col justify-between space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
+              <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-center">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Riesgo Actual</div>
+                <div id="cf-prob-before" class="font-mono-num text-2xl font-extrabold text-slate-900 mt-1.5">—</div>
+                <div class="mt-2"><span id="cf-status-before" class="status-badge status-VERDE">—</span></div>
+              </div>
+
+              <div class="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 text-center flex flex-col justify-center">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-blue-800">Reducción Lograda</div>
+                <div id="cf-reduction-pct" class="font-mono-num text-2xl font-extrabold text-[#0f3d6e] mt-1">—</div>
+                <div id="cf-latency-badge" class="text-[11px] text-slate-600 mt-1 font-mono-num">—</div>
+              </div>
+
+              <div class="rounded-xl border border-slate-200 bg-white p-3.5 text-center shadow-sm">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Tras Intervenir</div>
+                <div id="cf-prob-after" class="font-mono-num text-2xl font-extrabold text-slate-900 mt-1.5">—</div>
+                <div class="mt-2"><span id="cf-status-after" class="status-badge status-VERDE">—</span></div>
+              </div>
+            </div>
+
+            <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+              <div class="text-xs font-bold uppercase tracking-wider text-emerald-900 mb-1">
+                Actuación mínima recomendada en taller
+              </div>
+              <p id="cf-auto-summary" class="text-sm text-emerald-950 font-medium m-0">—</p>
+            </div>
+
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div class="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                Acciones probadas en el simulador
+              </div>
+              <ul id="cf-changes-list" class="text-xs text-slate-700 space-y-1 list-disc list-inside m-0">
+                <li class="text-slate-500">Sin cambios aplicados todavía. Selecciona un componente o pulsa «Aplicar actuación mínima recomendada».</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fila 3: 4 Sensores (72h pasadas + Tendencia 12h + Rango normal + Previsión 24h) -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Evolución de Sensores (últimas 72 h) y Previsión a 24 h</h2>
+            <p id="telemetry-forecast-note" class="panel-subtitle">
+              Se resaltan en rojo los sensores desviados respecto al rango sano de planta; la línea gruesa muestra la tendencia media de 12 h que analiza el modelo.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-2.5 bg-emerald-100 border border-emerald-400 inline-block rounded-sm"></span> Rango normal planta</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 bg-slate-400 inline-block"></span> Lectura horaria</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1 bg-[#0f3d6e] inline-block rounded-full"></span> Tendencia 12 h</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-2.5 bg-blue-200 border border-blue-400 inline-block rounded-sm"></span> Previsión 24 h (P10–P90)</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 border-t-2 border-dashed border-amber-600 inline-block"></span> Real posterior (test)</span>
+          </div>
+        </div>
+        <div class="p-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div id="sensor-card-volt" class="border border-slate-200 rounded-lg p-3 bg-white transition">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-xs font-bold text-slate-800">Voltaje (V) <span class="font-normal text-slate-500">· normal 145–196 V</span></span>
+              <span id="sensor-badge-volt" class="status-badge status-VERDE">—</span>
+            </div>
+            <div id="sensor-plot-volt" class="sensor-plot"></div>
+          </div>
+          <div id="sensor-card-rotate" class="border border-slate-200 rounded-lg p-3 bg-white transition">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-xs font-bold text-slate-800">Velocidad de rotación (RPM) <span class="font-normal text-slate-500">· normal 362–532 RPM</span></span>
+              <span id="sensor-badge-rotate" class="status-badge status-VERDE">—</span>
+            </div>
+            <div id="sensor-plot-rotate" class="sensor-plot"></div>
+          </div>
+          <div id="sensor-card-pressure" class="border border-slate-200 rounded-lg p-3 bg-white transition">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-xs font-bold text-slate-800">Presión (psi) <span class="font-normal text-slate-500">· normal 84–119 psi</span></span>
+              <span id="sensor-badge-pressure" class="status-badge status-VERDE">—</span>
+            </div>
+            <div id="sensor-plot-pressure" class="sensor-plot"></div>
+          </div>
+          <div id="sensor-card-vibration" class="border border-slate-200 rounded-lg p-3 bg-white transition">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-xs font-bold text-slate-800">Vibración (mm/s) <span class="font-normal text-slate-500">· normal 32–49 mm/s</span></span>
+              <span id="sensor-badge-vibration" class="status-badge status-VERDE">—</span>
+            </div>
+            <div id="sensor-plot-vibration" class="sensor-plot"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         VISTA 3 — PLANIFICACIÓN DE TURNO Y AHORRO ECONÓMICO
+         ================================================================ -->
+    <section id="vista-3" class="view-section space-y-5" aria-labelledby="tab-vista-3">
+
+      <!-- Controles operativos del turno -->
+      <div class="panel p-4 sm:p-5 space-y-3.5">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+          <div class="lg:col-span-4">
+            <div class="flex justify-between mb-1.5">
+              <label for="shift-k-slider" class="text-xs font-bold uppercase tracking-wider text-slate-600">
+                Técnicos disponibles en este turno
+              </label>
+              <span id="shift-k-display" class="font-mono-num text-sm font-extrabold text-[#0f3d6e]">3</span>
+            </div>
+            <input id="shift-k-slider" type="range" min="0" max="15" step="1" value="3" class="w-full" />
+            <div class="text-[11px] text-slate-500 mt-1">Número máximo de intervenciones que puede cubrir el taller ahora</div>
+          </div>
+
+          <div class="lg:col-span-6">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              Impacto económico de una parada no planificada
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" class="preset-btn cost-preset-btn active text-left !py-2 !px-2.5" data-fn="20" data-fp="1" data-tau="0.989">
+                <span class="block font-bold">Estándar</span>
+                <span class="block text-[10px] opacity-80 font-normal">Avería = 20× preventiva</span>
+              </button>
+              <button type="button" class="preset-btn cost-preset-btn text-left !py-2 !px-2.5" data-fn="50" data-fp="1" data-tau="0.945">
+                <span class="block font-bold">Línea crítica</span>
+                <span class="block text-[10px] opacity-80 font-normal">Avería = 50× preventiva</span>
+              </button>
+              <button type="button" class="preset-btn cost-preset-btn text-left !py-2 !px-2.5" data-fn="10" data-fp="1" data-tau="0.989">
+                <span class="block font-bold">Moderado</span>
+                <span class="block text-[10px] opacity-80 font-normal">Avería = 10× preventiva</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="lg:col-span-2 flex justify-end">
+            <button id="run-opt-btn" type="button" class="btn-primary w-full">Recalcular plan</button>
+          </div>
+        </div>
+
+        <!-- Detalle técnico MILP y costes finos (cerrado por defecto) -->
+        <details class="tech-details">
+          <summary>Ajuste avanzado de costes y modelo de optimización MILP (PuLP)</summary>
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-center text-xs">
+            <div class="md:col-span-4">
+              <div class="flex justify-between mb-1">
+                <label for="cost-fn-slider" class="font-semibold text-slate-700">Coste fallo no anticipado (C<sub>FN</sub>):</label>
+                <span id="cost-fn-display" class="font-mono-num font-bold text-red-700">20</span>
+              </div>
+              <input id="cost-fn-slider" type="range" min="5" max="100" step="5" value="20" class="w-full" />
+            </div>
+            <div class="md:col-span-4">
+              <div class="flex justify-between mb-1">
+                <label for="cost-fp-slider" class="font-semibold text-slate-700">Coste intervención preventiva (C<sub>FP</sub>):</label>
+                <span id="cost-fp-display" class="font-mono-num font-bold text-slate-800">1</span>
+              </div>
+              <input id="cost-fp-slider" type="range" min="1" max="10" step="1" value="1" class="w-full" />
+            </div>
+            <div class="md:col-span-4 text-slate-600">
+              Relación actual: <strong id="cost-ratio-display" class="font-mono-num text-slate-900">20:1</strong>.<br />
+              Fórmula PuLP MILP: min Σ [x<sub>i</sub>·C<sub>FP</sub> + (1 − x<sub>i</sub>)·p<sub>i</sub>·C<sub>FN</sub>] sujeto a Σ x<sub>i</sub> ≤ K.
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Bloque 1 (operativo arriba): Planificador Óptimo de Turno -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Plan de Órdenes de Trabajo Recomendado para Este Turno</h2>
+            <p class="panel-subtitle">
+              Cuando hay más avisos que técnicos disponibles, el optimizador prioriza las máquinas que evitan mayor coste de avería.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span id="solver-status-badge" class="status-badge status-VERDE">Plan óptimo</span>
+            <span id="solver-time-badge" class="font-mono-num px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 font-semibold">—</span>
+          </div>
+        </div>
+
+        <div class="p-4 sm:p-5 space-y-5">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+            <div class="lg:col-span-5 grid grid-cols-2 gap-3">
+              <div class="kpi-card">
+                <div class="kpi-label">Órdenes Asignadas</div>
+                <div id="shift-selected-kpi" class="kpi-value text-[#0f3d6e] font-mono-num">—</div>
+                <div id="shift-candidates-meta" class="kpi-meta">—</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">En Espera</div>
+                <div id="shift-deferred-kpi" class="kpi-value text-amber-700 font-mono-num">—</div>
+                <div class="kpi-meta">Quedan para el siguiente turno</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Riesgo Si No Actuamos</div>
+                <div id="shift-cost-noaction" class="kpi-value text-red-700 font-mono-num">—</div>
+                <div class="kpi-meta">Coste esperado sin intervenir</div>
+              </div>
+              <div class="kpi-card border-l-4 border-l-emerald-600">
+                <div class="kpi-label">Ahorro del Plan</div>
+                <div id="shift-cost-saved" class="kpi-value text-emerald-700 font-mono-num">—</div>
+                <div id="shift-cost-saved-pct" class="kpi-meta">—</div>
+              </div>
+            </div>
+
+            <div class="lg:col-span-7">
+              <div id="chart-shift-cost" class="w-full h-[255px]"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
+            <div class="xl:col-span-7 border border-slate-200 rounded-xl overflow-hidden">
+              <div class="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-[#0f3d6e]">
+                  Órdenes Priorizadas para Este Turno
+                </h3>
+                <span id="selected-orders-count" class="font-mono-num text-xs font-bold text-slate-600">0</span>
+              </div>
+              <div class="data-table-wrap !max-h-[320px]">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Prior.</th>
+                      <th>Máquina</th>
+                      <th>Riesgo 48 h</th>
+                      <th>Estado</th>
+                      <th>Comp.</th>
+                      <th class="text-right">Riesgo Coste</th>
+                      <th class="text-right">Ahorro Neto</th>
+                    </tr>
+                  </thead>
+                  <tbody id="shift-selected-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="xl:col-span-5 border border-slate-200 rounded-xl overflow-hidden">
+              <div class="bg-amber-50/70 px-4 py-2.5 border-b border-amber-200 flex items-center justify-between">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-900">
+                  Equipos en Espera para el Próximo Turno
+                </h3>
+                <span id="deferred-orders-count" class="font-mono-num text-xs font-bold text-amber-800">0</span>
+              </div>
+              <div class="data-table-wrap !max-h-[320px]">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Máquina</th>
+                      <th>Riesgo 48 h</th>
+                      <th>Estado</th>
+                      <th>Comp.</th>
+                      <th class="text-right">Riesgo Coste</th>
+                    </tr>
+                  </thead>
+                  <tbody id="shift-deferred-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bloque 2 (visión dirección y validación 4.4): Impacto acumulado 73 días -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Impacto Económico Acumulado en 73 Días de Operación (Validación Apartado 4.4)</h2>
+            <p class="panel-subtitle">Comparativa sobre los 136 fallos reales del tramo futuro entre trabajar con ajuste económico frente a alertas sin calibrar.</p>
+          </div>
+          <span id="eco-savings-pill" class="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono-num text-xs font-extrabold">—</span>
+        </div>
+
+        <div class="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+          <div class="lg:col-span-7 overflow-x-auto">
+            <table class="data-table border border-slate-200 rounded-lg">
+              <thead>
+                <tr>
+                  <th>Resultado Operativo (73 días)</th>
+                  <th class="text-right">Sin Calibrar (Base)</th>
+                  <th class="text-right text-[#0f3d6e]">Ajuste Económico (<span id="eco-tau-header">0,989</span>)</th>
+                </tr>
+              </thead>
+              <tbody id="eco-comparison-tbody"></tbody>
+            </table>
+          </div>
+          <div class="lg:col-span-5">
+            <div id="chart-economic-policy" class="w-full h-[270px]"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         VISTA 4 — INTEGRACIÓN API Y RENDIMIENTO (IT / ERP / CMMS)
+         ================================================================ -->
+    <section id="vista-4" class="view-section space-y-5" aria-labelledby="tab-vista-4">
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="panel lg:col-span-5 flex flex-col justify-between">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Conexión con ERP / CMMS y Documentación OpenAPI (RNF-03)</h2>
+              <p class="panel-subtitle">Servicio REST listo para recibir datos de planta y devolver órdenes automáticas.</p>
+            </div>
+          </div>
+          <div class="p-4 sm:p-5 space-y-4">
+            <p class="text-sm text-slate-600 leading-relaxed m-0">
+              Cualquier software de mantenimiento (SAP PM, Maximo, GMAO interno o SCADA) puede consultar las predicciones, las causas y la planificación de turno mediante llamadas HTTP estándar documentadas en Swagger.
+            </p>
+            <div class="flex flex-wrap gap-2.5">
+              <a href="/docs" target="_blank" rel="noopener" class="btn-primary">
+                Abrir documentación Swagger (/docs) ↗
+              </a>
+              <a href="/openapi.json" target="_blank" rel="noopener" class="btn-secondary">
+                Esquema OpenAPI JSON ↗
+              </a>
+              <a href="/api/v1/health" target="_blank" rel="noopener" class="btn-secondary">
+                Estado del servicio ↗
+              </a>
+            </div>
+            <div class="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs space-y-1.5">
+              <div class="font-bold text-slate-700 uppercase tracking-wider text-[11px]">Endpoints REST disponibles (8)</div>
+              <div class="font-mono-num text-[11px] text-slate-700 space-y-1">
+                <div><span class="text-emerald-700 font-bold">GET</span> /api/v1/health · /api/v1/metadata</div>
+                <div><span class="text-emerald-700 font-bold">GET</span> /api/v1/fleet · /api/v1/machines/{id}</div>
+                <div><span class="text-emerald-700 font-bold">GET</span> /api/v1/economic/policy</div>
+                <div><span class="text-blue-700 font-bold">POST</span> /api/v1/machines/{id}/counterfactual</div>
+                <div><span class="text-blue-700 font-bold">POST</span> /api/v1/optimize/shift</div>
+                <div><span class="text-blue-700 font-bold">POST</span> /api/v1/predict</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel lg:col-span-7">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Prueba de Velocidad en Vivo — 100 Máquinas (RNF-01)</h2>
+              <p class="panel-subtitle">Verifica que el servidor analiza toda la planta en menos de 250 ms en CPU estándar.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <select id="bench-runs-select" class="form-control !py-1 !text-xs font-mono-num">
+                <option value="5">5 llamadas</option>
+                <option value="10" selected>10 llamadas</option>
+                <option value="20">20 llamadas</option>
+              </select>
+              <button id="run-bench-btn" type="button" class="btn-primary !py-1.5">
+                Medir velocidad
+              </button>
+            </div>
+          </div>
+          <div class="p-4 space-y-4">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-center">
+                <div class="text-[11px] font-semibold uppercase text-slate-500">Motor ML (Media)</div>
+                <div id="bench-ml-avg" class="font-mono-num text-base font-extrabold text-[#0f3d6e] mt-0.5">—</div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-center">
+                <div class="text-[11px] font-semibold uppercase text-slate-500">Motor ML (P95)</div>
+                <div id="bench-ml-p95" class="font-mono-num text-base font-extrabold text-slate-800 mt-0.5">—</div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-center">
+                <div class="text-[11px] font-semibold uppercase text-slate-500">Total HTTP (Media)</div>
+                <div id="bench-http-avg" class="font-mono-num text-base font-extrabold text-slate-800 mt-0.5">—</div>
+              </div>
+              <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 text-center">
+                <div class="text-[11px] font-semibold uppercase text-emerald-800">Objetivo RNF-01</div>
+                <div id="bench-rnf-status" class="text-sm font-extrabold text-emerald-700 mt-1">Pendiente</div>
+              </div>
+            </div>
+            <div id="chart-benchmark" class="w-full h-[215px]"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Probador Directo de Integración — POST /api/v1/predict</h2>
+            <p class="panel-subtitle">Envía una lectura de sensores en formato JSON (como lo haría un ERP/SCADA) y comprueba el diagnóstico inmediato.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="predict-load-critical-btn" type="button" class="preset-btn">Cargar caso crítico real</button>
+            <button id="predict-load-normal-btn" type="button" class="preset-btn">Cargar caso normal</button>
+            <button id="predict-load-minimal-btn" type="button" class="preset-btn">Ejemplo mínimo ERP</button>
+          </div>
+        </div>
+
+        <div class="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div class="lg:col-span-6 space-y-3">
+            <label for="predict-json-input" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
+              Datos enviados por el sistema externo (JSON)
+            </label>
+            <textarea id="predict-json-input" class="json-editor" spellcheck="false"></textarea>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-xs text-slate-500">Destino: <code class="font-mono-num text-slate-800">POST /api/v1/predict</code></span>
+              <button id="predict-send-btn" type="button" class="btn-primary">
+                Enviar prueba
+              </button>
+            </div>
+          </div>
+
+          <div class="lg:col-span-6 space-y-3">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Diagnóstico devuelto en tiempo real
+            </div>
+            <div id="predict-result-summary" class="grid grid-cols-3 gap-3">
+              <div class="rounded-lg border border-slate-200 bg-slate-50 p-3 text-center">
+                <div class="text-[11px] font-semibold uppercase text-slate-500">Riesgo 48 h</div>
+                <div id="pred-out-prob" class="font-mono-num text-xl font-extrabold text-slate-900 mt-1">—</div>
+              </div>
+              <div class="rounded-lg border border-slate-200 bg-slate-50 p-3 text-center">
+                <div class="text-[11px] font-semibold uppercase text-slate-500">Estado</div>
+                <div class="mt-1.5"><span id="pred-out-status" class="status-badge status-VERDE">—</span></div>
+              </div>
+              <div class="rounded-lg border border-slate-200 bg-slate-50 p-3 text-center">
+                <div class="text-[11px] font-semibold uppercase text-slate-500">Componente / Tiempo</div>
+                <div id="pred-out-comp" class="font-mono-num text-sm font-extrabold text-[#0f3d6e] mt-1.5">—</div>
+              </div>
+            </div>
+            <pre id="predict-json-output" class="json-output">Pulsa «Enviar prueba» para ver la respuesta JSON en directo.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================== PIE DE PÁGINA ===================== -->
+  <footer class="border-t border-slate-200 bg-white mt-8">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+      <span>Máster de Formación Permanente en IA en Procesos Industriales y Manufactura (ESIT – UNIR) · Dataset Azure PdM (100 máquinas)</span>
+      <span id="footer-metrics-summary" class="font-mono-num">F2 binario: 0.9270 · AUC-PR: 0.9706 · F2 Macro comp: 0.9897 · Ahorro 4.4: -91.87%</span>
+    </div>
+  </footer>
+
+  <div id="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+.git
+.gitignore
+.gitattributes
+.pytest_cache
+__pycache__
+*.pyc
+*.pyo
+*.log
+.venv
+venv
+tests
+train_export_artifacts.py
+README.md

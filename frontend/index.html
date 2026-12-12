@@ -28,7 +28,7 @@
     };
   </script>
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261212b" />
 </head>
 <body class="min-h-screen flex flex-col">
 
@@ -309,15 +309,28 @@
         <div class="panel lg:col-span-7 flex flex-col">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">¿Por qué salta esta alerta? (Motivos del riesgo global a 48 h)</h2>
-              <p class="panel-subtitle">Factores de la máquina (sensores, avisos y horas de los 4 componentes) que más empujan el riesgo global al alza (rojo) o lo contienen (azul).</p>
+              <h2 id="shap-panel-title" class="panel-title">¿Por qué salta esta alerta?</h2>
+              <p id="shap-panel-subtitle" class="panel-subtitle">Factores reales medidos en planta que más empujan el diagnóstico al alza (rojo) o lo descartan (azul).</p>
             </div>
-            <span id="shap-meta-badge" class="font-mono-num text-[11px] px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 font-semibold">—</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold" id="shap-mode-group">
+                <button id="shap-mode-component" type="button" class="shap-mode-btn px-2.5 py-1 rounded-md bg-white text-[#0f3d6e] shadow-sm" data-shap-mode="component">
+                  Motivos de comp
+                </button>
+                <button id="shap-mode-global" type="button" class="shap-mode-btn px-2.5 py-1 rounded-md text-slate-600" data-shap-mode="global">
+                  Riesgo global 48 h
+                </button>
+              </div>
+              <span id="shap-meta-badge" class="font-mono-num text-[11px] px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 font-semibold">—</span>
+            </div>
           </div>
-          <div class="p-4 flex-1 space-y-2">
-            <div id="chart-shap" class="w-full h-[330px]"></div>
+          <div class="p-4 flex-1 space-y-2.5">
+            <div id="shap-plain-summary" class="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-xs text-slate-800 leading-relaxed">
+              Cargando resumen diagnóstico...
+            </div>
+            <div id="chart-shap" class="w-full h-[335px]"></div>
             <p class="text-[11px] text-slate-500 m-0">
-              Explicación calculada automáticamente para esta máquina concreta mediante <strong>SHAP TreeExplainer</strong> (pase el cursor sobre cada barra para ver el valor actual medido en planta).
+              Explicación local exacta calculada sobre los modelos Gradient Boosting mediante <strong>SHAP TreeExplainer</strong> (puede alternar entre el motivo del componente diagnosticado y el riesgo global a 48 h).
             </p>
           </div>
         </div>
@@ -847,6 +860,6 @@
 
   <div id="toast-container" aria-live="polite"></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20261212b"></script>
 </body>
 </html>

@@ -85,6 +85,14 @@ def test_machine_detail_shap_and_forecast() -> None:
         assert f["label_es"]
         assert f["direction"] in ("Aumenta riesgo", "Reduce riesgo")
 
+    shap_comp = detail["shap_component"]
+    assert shap_comp["target_component"] == detail["top_component"]
+    assert len(shap_comp["top_factors"]) == 10
+    assert any(abs(f["shap_value"]) > 0.0 for f in shap_comp["top_factors"])
+    for f in shap_comp["top_factors"]:
+        assert math.isfinite(f["shap_value"])
+        assert f["label_es"]
+
     sensors = detail["telemetry"]["sensors"]
     assert set(sensors.keys()) == {"volt", "rotate", "pressure", "vibration"}
     for s_obj in sensors.values():

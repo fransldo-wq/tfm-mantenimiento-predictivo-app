@@ -16,6 +16,7 @@
     fleetSearch: "",
     selectedMachineId: null,
     machineDetail: null,
+    shapMode: "component",
     lastCounterfactual: null,
     costFn: 20,
     costFp: 1,
@@ -390,6 +391,7 @@
       });
       const detail = await apiGet(`/api/v1/machines/${state.selectedMachineId}?${q.toString()}`);
       state.machineDetail = detail;
+      state.shapMode = detail.status === "VERDE" || !detail.shap_component ? "global" : "component";
 
       renderMachineSummary(detail);
       renderComponentsChart(detail);
@@ -421,9 +423,14 @@
     const totalErrs = Object.values(d.recent_errors_24h || {}).reduce((a, b) => a + b, 0);
     $("m-detail-errors-summary").textContent = `Avisos últimos 24 h: ${totalErrs}`;
 
-    $("m-detail-latencies").textContent = `${d.latency_ms.toFixed(2)} ms / ${d.shap.shap_ms.toFixed(2)} ms`;
-    $("shap-meta-badge").textContent = `Base: ${d.shap.base_value.toFixed(2)} · Tiempo: ${d.shap.shap_ms.toFixed(2)} ms`;
+    const totalShapMs = (d.shap?.shap_ms || 0) + (d.shap_component?.shap_ms || 0);
+    $("m-detail-latencies").textContent = `${d.latency_ms.toFixed(2)} ms / ${totalShapMs.toFixed(2)} ms`;
     $("telemetry-forecast-note").textContent = d.telemetry.forecast_note;
+
+    const compModeBtn = $("shap-mode-component");
+    if (compModeBtn) {
+      compModeBtn.textContent = `Motivos de ${d.top_component}`;
+    }
 
     const mhGrid = $("maint-hours-grid");
     mhGrid.innerHTML = ["comp1", "comp2", "comp3", "comp4"]
@@ -477,12 +484,94 @@
     Plotly.newPlot("chart-components", [trace], layout, PLOTLY_CONFIG);
   }
 
+  function formatFeatureValue(feat, val) {
+    if (feat.startsWith("volt")) {
+      return feat.includes("_std_") ? `±${val.toFixed(1)} V` : `${val.toFixed(1)} V`;
+    }
+    if (feat.startsWith("rotate")) {
+      return feat.includes("_std_") ? `±${val.toFixed(0)} RPM` : `${val.toFixed(0)} RPM`;
+    }
+    if (feat.startsWith("pressure")) {
+      return feat.includes("_std_") ? `±${val.toFixed(1)} psi` : `${val.toFixed(1)} psi`;
+    }
+    if (feat.startsWith("vibration")) {
+      return feat.includes("_std_") ? `±${val.toFixed(1)} mm/s` : `${val.toFixed(1)} mm/s`;
+    }
+    if (feat.startsWith("hours_since_maint_")) {
+      return `${Math.round(val).toLocaleString("es-ES")} h`;
+    }
+    if (feat.startsWith("error")) {
+      const n = Math.round(val);
+      return n === 1 ? "1 aviso" : `${n} avisos`;
+    }
+    if (feat === "age") {
+      return `${Math.round(val)} años`;
+    }
+    if (feat.startsWith("model_") || /^comp[1-4]$/.test(feat)) {
+      return val >= 0.5 ? "Sí" : "No";
+    }
+    return String(val);
+  }
+
   function renderShapChart(d) {
-    const factors = [...d.shap.top_factors].reverse();
-    const labels = factors.map((f) => f.label_es);
+    const useComp = state.shapMode === "component" && d.shap_component && d.shap_component.top_factors;
+    const activeShap = useComp ? d.shap_component : d.shap;
+    const compName = d.top_component;
+    const topP = d.component_probs[compName] ?? 0;
+
+    // Actualizar botones de modo SHAP
+    document.querySelectorAll(".shap-mode-btn").forEach((btn) => {
+      const active = btn.dataset.shapMode === (useComp ? "component" : "global");
+      btn.className = active
+        ? "shap-mode-btn px-2.5 py-1 rounded-md bg-white text-[#0f3d6e] shadow-sm"
+        : "shap-mode-btn px-2.5 py-1 rounded-md text-slate-600";
+    });
+
+    if ($("shap-panel-title")) {
+      $("shap-panel-title").textContent = useComp
+        ? `¿Por qué se diagnostica ${compName}? (Motivos principales)`
+        : "¿Por qué salta esta alerta? (Riesgo global a 48 h)";
+    }
+    if ($("shap-panel-subtitle")) {
+      $("shap-panel-subtitle").textContent = useComp
+        ? `Lecturas de planta y horas que apuntan directamente a ${compName} (rojo) o lo descartan (azul).`
+        : "Factores de toda la máquina que empujan el riesgo global de avería al alza (rojo) o lo contienen (azul).";
+    }
+    if ($("shap-meta-badge")) {
+      $("shap-meta-badge").textContent = `${activeShap.shap_ms.toFixed(1)} ms`;
+    }
+
+    // Resumen automático en 1 línea comprensible para jefe de mantenimiento
+    const summaryEl = $("shap-plain-summary");
+    if (summaryEl) {
+      const topPos = activeShap.top_factors
+        .filter((f) => f.shap_value > 0.15 && !f.feature.startsWith("model_"))
+        .slice(0, 3);
+      const sortedComps = Object.entries(d.component_probs || {}).sort((a, b) => b[1] - a[1]);
+      const secondComp = sortedComps.length > 1 && sortedComps[1][1] >= 0.10 ? sortedComps[1] : null;
+
+      if (topPos.length > 0) {
+        const bullets = topPos.map(
+          (f) => `<strong>${f.label_es}</strong> (${formatFeatureValue(f.feature, f.value)})`
+        );
+        const lead = useComp
+          ? `<strong>Resumen para ${compName} (${fmtPct(topP, 1)}):</strong> `
+          : `<strong>Resumen alerta global (${fmtPct(d.prob_failure_48h, 1)}):</strong> `;
+        const extra =
+          useComp && secondComp
+            ? ` · <span class="text-[#0f3d6e] font-semibold">Vigilar también ${secondComp[0]} (${fmtPct(secondComp[1], 1)})</span>.`
+            : ".";
+        summaryEl.innerHTML = `${lead}impulsado principalmente por ${bullets.join(" · ")}${extra}`;
+      } else {
+        summaryEl.innerHTML = `<strong>Resumen:</strong> sin factores críticos destacados en este momento (${d.status}).`;
+      }
+    }
+
+    const factors = [...activeShap.top_factors].reverse();
+    const labels = factors.map((f) => `${f.label_es} · ${formatFeatureValue(f.feature, f.value)}`);
     const values = factors.map((f) => f.shap_value);
     const colors = values.map((v) => (v >= 0 ? "#dc2626" : "#2563eb"));
-    const custom = factors.map((f) => [f.value, f.direction, f.feature]);
+    const custom = factors.map((f) => [formatFeatureValue(f.feature, f.value), f.direction, f.feature]);
 
     const trace = {
       type: "bar",
@@ -496,26 +585,30 @@
       cliponaxis: false,
       hovertemplate:
         "<b>%{y}</b><br>" +
-        "Valor actual: %{customdata[0]}<br>" +
+        "Valor medido: %{customdata[0]}<br>" +
         "Impacto SHAP: %{x:+.4f} (%{customdata[1]})<br>" +
         "Variable: %{customdata[2]}<extra></extra>",
     };
 
     const maxAbs = Math.max(0.5, ...values.map((v) => Math.abs(v))) * 1.28;
+    const xTitle = useComp
+      ? `Peso sobre ${compName} (rojo apunta a ${compName} · azul lo descarta)`
+      : "Peso sobre el riesgo global 48 h (rojo aumenta riesgo · azul lo reduce)";
+
     const layout = {
       font: BASE_FONT,
       paper_bgcolor: "rgba(0,0,0,0)",
       plot_bgcolor: "#ffffff",
-      margin: { l: 235, r: 52, t: 12, b: 36 },
+      margin: { l: 275, r: 54, t: 8, b: 36 },
       xaxis: {
-        title: { text: "Impacto en el riesgo (rojo aumenta el riesgo · azul lo reduce)", font: { size: 11 } },
+        title: { text: xTitle, font: { size: 11 } },
         range: [-maxAbs, maxAbs],
         gridcolor: "#e2e8f0",
         zeroline: true,
         zerolinecolor: "#475569",
         zerolinewidth: 1.5,
       },
-      yaxis: { automargin: true, tickfont: { size: 11 } },
+      yaxis: { automargin: true, tickfont: { size: 10.5 } },
     };
 
     Plotly.newPlot("chart-shap", [trace], layout, PLOTLY_CONFIG);
@@ -1375,6 +1468,15 @@
       $("predict-json-input").value = JSON.stringify(buildSamplePredictPayload("minimal"), null, 2);
     });
     $("predict-send-btn").addEventListener("click", () => sendPredictRequest());
+
+    document.querySelectorAll(".shap-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.shapMode = btn.dataset.shapMode || "component";
+        if (state.machineDetail) {
+          renderShapChart(state.machineDetail);
+        }
+      });
+    });
 
     window.addEventListener("resize", () => resizeVisiblePlots());
   }

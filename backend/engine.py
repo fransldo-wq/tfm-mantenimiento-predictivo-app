@@ -112,14 +112,19 @@ class PredictiveMaintenanceEngine:
             else self.available_timestamps[-1]
         )
 
-        # Initialize SHAP TreeExplainer once on the underlying HistGradientBoostingClassifier
+        # Initialize SHAP TreeExplainer once on both HistGradientBoostingClassifiers
         self._imputer = self.binary_model.named_steps["imputer"]
         self._hgb_binary = self.binary_model.named_steps["model"]
         self.explainer = shap.TreeExplainer(self._hgb_binary)
 
-        # Warm up sklearn/OpenMP threadpools and SHAP so first user request runs at ~13 ms
+        self._multi_imputer = self.multi_model.named_steps["imputer"]
+        self._hgb_multi = self.multi_model.named_steps["model"]
+        self.multi_explainer = shap.TreeExplainer(self._hgb_multi)
+
+        # Warm up sklearn/OpenMP threadpools and SHAP so first user request runs fast
         self._predict_batch(self.fleet_df.iloc[:100])
         self.compute_local_shap(self.fleet_df.iloc[:1])
+        self.compute_component_shap(self.fleet_df.iloc[:1], self.component_classes[0])
 
     def _resolve_timestamp(self, timestamp: str | None) -> str:
         ts = self.default_timestamp if not timestamp else timestamp.strip()
@@ -263,6 +268,63 @@ class PredictiveMaintenanceEngine:
             "top_factors": top_factors,
         }
 
+    def compute_component_shap(
+        self, X_row: pd.DataFrame, target_component: str, top_n: int = 10
+    ) -> dict[str, Any]:
+        """Compute deterministic local SHAP values for the diagnosed component class."""
+        t0 = time.perf_counter()
+        classes = list(self._hgb_multi.classes_)
+        cls_idx = classes.index(target_component) if target_component in classes else 0
+        X_imp = self._multi_imputer.transform(X_row[self.feature_names])
+        sv = self.multi_explainer.shap_values(X_imp)
+        shap_ms = (time.perf_counter() - t0) * 1000.0
+
+        if isinstance(sv, list):
+            vals = np.asarray(sv[cls_idx])[0]
+        else:
+            sv_arr = np.asarray(sv)
+            if sv_arr.ndim == 3:
+                vals = sv_arr[0, :, cls_idx]
+            elif sv_arr.ndim == 2:
+                vals = sv_arr[0]
+            else:
+                vals = sv_arr.reshape(-1)
+
+        vals = vals[: len(self.feature_names)]
+        ev = self.multi_explainer.expected_value
+        ev_arr = np.asarray(ev).reshape(-1)
+        base_val = float(ev_arr[cls_idx]) if ev_arr.size > cls_idx else float(ev_arr[0])
+
+        factors = []
+        raw_vals = X_row[self.feature_names].iloc[0]
+        for idx, feat in enumerate(self.feature_names):
+            sval = float(vals[idx])
+            if not math.isfinite(sval):
+                sval = 0.0
+            factors.append(
+                {
+                    "feature": feat,
+                    "label_es": FEATURE_LABELS_ES.get(feat, feat),
+                    "value": round(float(raw_vals[feat]), 3),
+                    "shap_value": round(sval, 4),
+                    "abs_shap": abs(sval),
+                    "direction": (
+                        f"Apunta a {target_component}" if sval >= 0 else f"Descarta {target_component}"
+                    ),
+                }
+            )
+
+        factors.sort(key=lambda item: item["abs_shap"], reverse=True)
+        top_factors = [{k: v for k, v in f.items() if k != "abs_shap"} for f in factors[:top_n]]
+
+        return {
+            "target_component": target_component,
+            "base_value": round(base_val, 4),
+            "shap_sum": round(float(np.sum(vals)), 4),
+            "shap_ms": round(float(shap_ms), 2),
+            "top_factors": top_factors,
+        }
+
     def _build_sensor_series(
         self, machine_id: int, timestamp: str, history_hours: int = 72
     ) -> dict[str, Any]:
@@ -360,6 +422,7 @@ class PredictiveMaintenanceEngine:
         top_comp = max(cp_map.items(), key=lambda kv: kv[1])[0]
 
         shap_info = self.compute_local_shap(row, top_n=10)
+        shap_comp_info = self.compute_component_shap(row, top_comp, top_n=10)
         telemetry_info = self._build_sensor_series(machine_id, ts, history_hours=history_hours)
 
         r0 = row.iloc[0]
@@ -383,6 +446,7 @@ class PredictiveMaintenanceEngine:
                 f"error{i}": int(r0[f"error{i}_count_24h"]) for i in range(1, 6)
             },
             "shap": shap_info,
+            "shap_component": shap_comp_info,
             "telemetry": telemetry_info,
         }
 

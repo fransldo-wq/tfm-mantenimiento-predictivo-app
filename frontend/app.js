@@ -408,9 +408,13 @@
     stEl.className = `status-badge status-${d.status}`;
     stEl.textContent = d.status === "AMBAR" ? "ÁMBAR" : d.status;
 
+    const sortedComps = Object.entries(d.component_probs || {}).sort((a, b) => b[1] - a[1]);
     const topP = d.component_probs[d.top_component] ?? 0;
+    const secondComp = sortedComps.length > 1 && sortedComps[1][1] >= 0.10 ? sortedComps[1] : null;
     $("m-detail-comp").textContent = `${d.top_component} (${fmtPct(topP, 1)})`;
-    $("m-detail-model-age").textContent = `${d.model} · Antigüedad ${d.age} años`;
+    $("m-detail-model-age").textContent = secondComp
+      ? `Vigilar también: ${secondComp[0]} (${fmtPct(secondComp[1], 1)}) · ${d.model} · ${d.age} años`
+      : `${d.model} · Antigüedad ${d.age} años`;
 
     $("m-detail-actual").textContent =
       d.actual_failure_48h === 1 ? `Fallo real: ${d.actual_component_48h}` : "Sin fallo real en 48 h";
@@ -439,7 +443,10 @@
   function renderComponentsChart(d) {
     const comps = ["comp4", "comp3", "comp2", "comp1"];
     const vals = comps.map((c) => (d.component_probs[c] ?? 0) * 100);
-    const colors = comps.map((c) => (c === d.top_component ? "#0f3d6e" : "#94a3b8"));
+    const colors = comps.map((c) => {
+      if (c === d.top_component) return "#0f3d6e";
+      return (d.component_probs[c] ?? 0) >= 0.10 ? "#60a5fa" : "#94a3b8";
+    });
 
     const trace = {
       type: "bar",
@@ -541,17 +548,22 @@
       const s = d.telemetry.sensors[key];
       const band = HEALTHY_BANDS[key];
       const ma12 = rollingMean(s.history_values, 12);
+      const ma3 = rollingMean(s.history_values, 3);
       const curMa12 = ma12[ma12.length - 1];
+      const curMa3 = ma3[ma3.length - 1];
       const lastHistVal = s.history_values[s.history_values.length - 1];
 
       const shapPos = topShap
         .filter((f) => f.feature.startsWith(key) && f.shap_value > 0.45)
         .reduce((acc, f) => acc + f.shap_value, 0);
-      const outOfBand =
-        curMa12 < band.low ||
-        curMa12 > band.high ||
+      const ma12OutLow = curMa12 < band.low;
+      const ma12OutHigh = curMa12 > band.high;
+      const ma12OutOfBand = ma12OutLow || ma12OutHigh;
+      const recentOutOfBand =
+        curMa3 < band.low ||
+        curMa3 > band.high ||
         ((lastHistVal < band.low || lastHistVal > band.high) && shapPos > 0);
-      const isAnomalous = outOfBand || shapPos >= 0.7;
+      const isAnomalous = ma12OutOfBand || recentOutOfBand || shapPos >= 0.7;
 
       // Actualizar insignia y borde de tarjeta del sensor
       const cardEl = $(`sensor-card-${key}`);
@@ -560,8 +572,17 @@
         if (isAnomalous) {
           cardEl.className = "border-2 border-red-400 rounded-lg p-3 bg-red-50/20 transition";
           badgeEl.className = "status-badge status-ROJO";
-          const dirTxt = curMa12 > band.mean ? "Elevado" : "Bajo";
-          badgeEl.textContent = `${dirTxt} · media 12h: ${curMa12.toFixed(1)} ${s.unit}`;
+          if (ma12OutHigh) {
+            badgeEl.textContent = `Elevado · media 12h: ${curMa12.toFixed(1)} ${s.unit}`;
+          } else if (ma12OutLow) {
+            badgeEl.textContent = `Bajo · media 12h: ${curMa12.toFixed(1)} ${s.unit}`;
+          } else if (Math.abs(curMa3 - band.mean) >= Math.abs(curMa12 - band.mean)) {
+            const recentTxt = curMa3 >= band.mean ? "Repunte reciente" : "Caída reciente";
+            badgeEl.textContent = `${recentTxt} · media 3h: ${curMa3.toFixed(1)} ${s.unit}`;
+          } else {
+            const trendTxt = curMa12 >= band.mean ? "Tendencia alta" : "Tendencia baja";
+            badgeEl.textContent = `${trendTxt} · media 12h: ${curMa12.toFixed(1)} ${s.unit}`;
+          }
         } else {
           cardEl.className = "border border-slate-200 rounded-lg p-3 bg-white transition";
           badgeEl.className = "status-badge status-VERDE";
@@ -570,9 +591,9 @@
       }
 
       const futX = [lastHistTs, ...futTs];
-      const p10 = [lastHistVal, ...s.forecast_p10];
-      const p50 = [lastHistVal, ...s.forecast_p50];
-      const p90 = [lastHistVal, ...s.forecast_p90];
+      const p10 = [curMa12, ...s.forecast_p10];
+      const p50 = [curMa12, ...s.forecast_p50];
+      const p90 = [curMa12, ...s.forecast_p90];
 
       const actX = [];
       const actY = [];

@@ -294,7 +294,7 @@
           <div class="panel-header">
             <div>
               <h2 class="panel-title">¿Qué componente tiene más riesgo de fallar?</h2>
-              <p class="panel-subtitle">Probabilidad estimada entre comp1–comp4 y horas de uso desde el último cambio.</p>
+              <p class="panel-subtitle">Reparto de probabilidad entre comp1–comp4 y horas desde el último cambio. Si un segundo componente supera el 10 %, conviene revisarlo también.</p>
             </div>
           </div>
           <div class="p-4 flex-1 flex flex-col justify-between gap-4">
@@ -309,8 +309,8 @@
         <div class="panel lg:col-span-7 flex flex-col">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">¿Por qué salta esta alerta? (Motivos principales)</h2>
-              <p class="panel-subtitle">Factores de la máquina que más empujan el riesgo al alza (rojo) o ayudan a contenerlo (azul).</p>
+              <h2 class="panel-title">¿Por qué salta esta alerta? (Motivos del riesgo global a 48 h)</h2>
+              <p class="panel-subtitle">Factores de la máquina (sensores, avisos y horas de los 4 componentes) que más empujan el riesgo global al alza (rojo) o lo contienen (azul).</p>
             </div>
             <span id="shap-meta-badge" class="font-mono-num text-[11px] px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 font-semibold">—</span>
           </div>

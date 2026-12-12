@@ -288,7 +288,7 @@ class PredictiveMaintenanceEngine:
         for s in SENSORS:
             hist_vals = [round(float(v), 2) for v in hist_df[s].to_numpy()]
             arr = hist_df[s].to_numpy(dtype=float)
-            last_val = float(arr[-1])
+            anchor_ma12 = float(np.mean(arr[-min(12, len(arr)) :]))
             recent_6 = float(np.mean(arr[-min(6, len(arr)) :]))
             prior_12 = float(np.mean(arr[-min(18, len(arr)) : -min(6, len(arr))])) if len(arr) > 6 else recent_6
             hourly_slope = (recent_6 - prior_12) / 12.0
@@ -299,7 +299,7 @@ class PredictiveMaintenanceEngine:
             p50_list: list[float] = []
             p10_list: list[float] = []
             p90_list: list[float] = []
-            cur = last_val
+            cur = anchor_ma12
             for h in range(1, 25):
                 # Damped local trend + P10-P90 uncertainty cone
                 cur = max(0.0, cur + hourly_slope * (0.85 ** (h - 1)))

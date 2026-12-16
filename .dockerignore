@@ -11,3 +11,5 @@ venv
 tests
 train_export_artifacts.py
 README.md
+notebooks
+
